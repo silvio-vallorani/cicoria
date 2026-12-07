@@ -17,7 +17,9 @@ package agent
 import (
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/henomis/cicoria/internal/ipc"
@@ -67,10 +69,43 @@ func StatusEvent(session, body string) ipc.Event {
 	return ipc.Event{Session: session, Name: EventProgramStatus, Payload: b}
 }
 
+// dshPatch writes the patch that mounts what cicoria gives the session into
+// dsh-tui, and returns where. JSON is YAML, so json.Marshal makes it safe.
+// shortcut: per-session patch files are never removed; delete them with the
+// session if the cache grows.
+func dshPatch(o LaunchOpts) (string, bool) {
+	var rows []map[string]any
+	if command, args, ok := mcpServer(o); ok {
+		rows = append(rows, map[string]any{
+			"id": "cicoria-mcp", "name": "@deepseek-ai/dsh-mcp-client",
+			"config": map[string]any{"serverName": mcpName, "transport": "stdio", "command": command, "args": args},
+		})
+	}
+	if len(rows) == 0 {
+		return "", false
+	}
+	b, _ := json.Marshal([]any{map[string]any{"insert": rows}})
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", false
+	}
+	dir := filepath.Join(cache, "cicoria", "dsh")
+	path := filepath.Join(dir, o.SessionID+".yml")
+	if os.MkdirAll(dir, 0o700) != nil || os.WriteFile(path, b, 0o600) != nil {
+		return "", false
+	}
+	return path, true
+}
+
 // Command implements Adapter.
 func (d *DSH) Command(o LaunchOpts) *exec.Cmd {
 	delete(d.last, o.SessionID)
-	cmd := baseCommand(o, d.argv)
+	argv := append([]string{}, d.argv...)
+	// A launcher option: it has to come before anything dsh-tui reads.
+	if patch, ok := dshPatch(o); ok {
+		argv = append(argv, "--patch", patch)
+	}
+	cmd := baseCommand(o, argv)
 	cmd.Env = append(cmd.Env, "DSH_TUI_PROGRAM_STATUS=1")
 	return cmd
 }

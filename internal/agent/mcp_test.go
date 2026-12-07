@@ -16,6 +16,7 @@ package agent
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -103,12 +104,40 @@ func TestMCPServer(t *testing.T) {
 		}
 	})
 
+	t.Run("dsh-tui", func(t *testing.T) {
+		args := NewDSH(nil).Command(o).Args
+		if len(args) != 3 || args[0] != "dsh-tui" || args[1] != "--patch" {
+			t.Fatalf("args = %v", args)
+		}
+		b, err := os.ReadFile(args[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var patch []struct {
+			Insert []struct {
+				ID, Name string
+				Config   struct {
+					ServerName, Transport, Command string
+					Args                           []string
+				}
+			}
+		}
+		if err := json.Unmarshal(b, &patch); err != nil || len(patch) != 1 || len(patch[0].Insert) != 1 {
+			t.Fatalf("patch = %s, %v", b, err)
+		}
+		row := patch[0].Insert[0]
+		if row.Name != "@deepseek-ai/dsh-mcp-client" || row.Config.ServerName != "cicoria" || row.Config.Transport != "stdio" ||
+			row.Config.Command != "/bin/cicoria" || !slices.Equal(row.Config.Args, wantMCPArgs) {
+			t.Errorf("row = %+v", row)
+		}
+	})
+
 	// Turned off, or outside of cicoria, no agent gets the server.
 	for _, o := range []LaunchOpts{
 		{SessionID: "abc", Dir: "/proj", Self: "/bin/cicoria", Socket: "/run/s.sock"},
 		{SessionID: "abc", Dir: "/proj", Messages: true},
 	} {
-		for _, a := range []Adapter{NewClaude(nil), NewCodex(nil), NewCopilot(nil)} {
+		for _, a := range []Adapter{NewClaude(nil), NewCodex(nil), NewCopilot(nil), NewDSH(nil)} {
 			if args := strings.Join(a.Command(o).Args, " "); strings.Contains(args, "mcp") {
 				t.Errorf("%s with %+v: %s", a.Name(), o, args)
 			}
