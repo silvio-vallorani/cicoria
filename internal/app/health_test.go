@@ -576,6 +576,11 @@ func TestUsageRow(t *testing.T) {
 			t.Errorf("usageRow(%+v) = %q, want %q", tt.l, got, tt.want)
 		}
 	}
+	for d, want := range map[time.Duration]string{0: "week", 5 * time.Hour: "5h", 30 * 24 * time.Hour: "30d", 90 * time.Minute: "90m"} {
+		if got := windowLabel(d, "week"); got != want {
+			t.Errorf("windowLabel(%v) = %q, want %q", d, got, want)
+		}
+	}
 	if got := untilShort(4*24*time.Hour + 7*time.Hour); got != "4d7h" {
 		t.Errorf("untilShort = %q", got)
 	}

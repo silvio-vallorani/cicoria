@@ -158,6 +158,12 @@ func TestToolOf(t *testing.T) {
 }
 
 func TestClaudeStatusLineLimits(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	profile := `{"oauthAccount":{"organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x"}}`
+	if err := os.WriteFile(filepath.Join(cfg, ".claude.json"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c := NewClaude(nil)
 	payload := `{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":42.5,"resets_at":1767225600},"seven_day":{"used_percentage":7,"resets_at":"2026-01-08T00:00:00Z"}}}`
 	got, ok := c.MapEvent(ipc.Event{Name: "statusline", Payload: json.RawMessage(payload)})
@@ -166,7 +172,8 @@ func TestClaudeStatusLineLimits(t *testing.T) {
 		Week:    Limit{Used: 7, Resets: time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC)},
 	}
 	if !ok || got.Limits == nil || !got.Limits.Session.Resets.Equal(want.Session.Resets) || !got.Limits.Week.Resets.Equal(want.Week.Resets) ||
-		got.Limits.Session.Used != want.Session.Used || got.Limits.Week.Used != want.Week.Used || got.HasStatus {
+		got.Limits.Session.Used != want.Session.Used || got.Limits.Week.Used != want.Week.Used || got.HasStatus ||
+		got.Limits.Plan != "Max 20x" {
 		t.Fatalf("MapEvent(statusline) = %+v, %v; want limits %+v", got, ok, want)
 	}
 

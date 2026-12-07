@@ -617,11 +617,23 @@ func (m *Model) renderMeter(r rect) []string {
 
 // renderUsage draws how much of its plan's rate limits the account of the
 // agents used, the five hours and the week, and when each starts again.
-func (m *Model) renderUsage(r rect, now time.Time) []string {
-	return ui.Box("Usage", []string{
-		usageRow("session", m.limits.Session, r.w-2, now),
-		usageRow("week", m.limits.Week, r.w-2, now),
-	}, r.w, r.h, false)
+func (m *Model) renderUsage(r rect, l *agent.Limits, now time.Time) []string {
+	plan := l.Plan
+	if plan == "" {
+		plan = "plan"
+	}
+	var rows []string
+	for _, w := range []struct {
+		l        agent.Limit
+		fallback string
+	}{{l.Session, "session"}, {l.Week, "week"}} {
+		// A window the agent did not tell, as the week on ChatGPT Free.
+		if w.l == (agent.Limit{}) {
+			continue
+		}
+		rows = append(rows, usageRow(windowLabel(w.l.Window, w.fallback), w.l, r.w-2, now))
+	}
+	return ui.Box("Usage · "+l.Service+" "+plan, rows, r.w, r.h, false)
 }
 
 // usageRow is one rate-limit window on w cells: a bar, the share used and
@@ -648,6 +660,20 @@ func usageRow(label string, l agent.Limit, w int, now time.Time) string {
 		style = ui.Warn
 	}
 	return fmt.Sprintf(" %-7s %s%s%s", label, style.Render(strings.Repeat("█", n)), ui.Dim.Render(strings.Repeat("·", barW-n)), text)
+}
+
+// windowLabel names a rate-limit window by its length, 5h or 30d, since
+// plans differ in them; fallback when the length is not known.
+func windowLabel(d time.Duration, fallback string) string {
+	switch {
+	case d <= 0:
+		return fallback
+	case d%(24*time.Hour) == 0:
+		return fmt.Sprintf("%dd", int(d.Hours())/24)
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dm", int(d.Minutes()))
 }
 
 // untilShort says how long a time is in at most five cells: 42m, 3h05, 4d7h.

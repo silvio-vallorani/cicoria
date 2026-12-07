@@ -15,11 +15,14 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/henomis/cicoria/internal/ipc"
 )
@@ -125,6 +128,8 @@ type codexHook struct {
 	ToolName    string `json:"tool_name"`
 	LastMessage string `json:"last_assistant_message"`
 	Prompt      string `json:"prompt"`
+	// TranscriptPath is the rollout file of the conversation, when told.
+	TranscriptPath string `json:"transcript_path"`
 	// ToolInput is an object for most tools, but not for all of them.
 	ToolInput json.RawMessage `json:"tool_input"`
 }
@@ -139,7 +144,88 @@ func (c *Codex) MapEvent(ev ipc.Event) (Update, bool) {
 	if ok {
 		u.Conversation = h.SessionID
 	}
+	if h.Event == "Stop" {
+		// Codex CLI tells its rate limits only in the rollout, after each
+		// response: the end of a turn is when they are worth reading.
+		path := h.TranscriptPath
+		if path == "" && h.SessionID != "" {
+			path = codexTranscript(h.SessionID)
+		}
+		u.Limits = codexLimits(path)
+	}
 	return u, ok
+}
+
+// codexTail is how much of the end of a rollout is read for the limits:
+// rollouts grow large, and the limits come after every response.
+const codexTail = 256 << 10
+
+// codexLimit is one rate-limit window as Codex CLI writes it.
+type codexLimit struct {
+	UsedPercent float64 `json:"used_percent"`
+	// ResetsAt is in unix seconds; older versions did not write it.
+	ResetsAt int64 `json:"resets_at"`
+	// WindowMinutes differs by plan: five hours, or thirty days on Free.
+	WindowMinutes int64 `json:"window_minutes"`
+}
+
+func (l *codexLimit) limit() Limit {
+	if l == nil {
+		return Limit{}
+	}
+	out := Limit{Used: l.UsedPercent, Window: time.Duration(l.WindowMinutes) * time.Minute}
+	if l.ResetsAt > 0 {
+		out.Resets = time.Unix(l.ResetsAt, 0)
+	}
+	return out
+}
+
+// codexLimits returns the last rate limits of a rollout, nil if it has
+// none: they are not there for an API key.
+func codexLimits(path string) *Limits {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err == nil && fi.Size() > codexTail {
+		_, _ = f.Seek(fi.Size()-codexTail, io.SeekStart)
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return nil
+	}
+	lines := bytes.Split(b, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		// A cheap test first: most lines are not token counts.
+		if !bytes.Contains(lines[i], []byte(`"rate_limits"`)) {
+			continue
+		}
+		var e struct {
+			Payload struct {
+				Type   string `json:"type"`
+				Limits *struct {
+					Primary   *codexLimit `json:"primary"`
+					Secondary *codexLimit `json:"secondary"`
+					Plan      string      `json:"plan_type"`
+				} `json:"rate_limits"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(lines[i], &e) != nil || e.Payload.Type != "token_count" || e.Payload.Limits == nil {
+			continue
+		}
+		l := e.Payload.Limits
+		plan := l.Plan
+		if plan != "" {
+			plan = strings.ToUpper(plan[:1]) + plan[1:]
+		}
+		// Codex CLI runs on a ChatGPT plan.
+		return &Limits{Session: l.Primary.limit(), Week: l.Secondary.limit(), Plan: plan, Service: "ChatGPT"}
+	}
+	return nil
 }
 
 func (c *Codex) mapHook(h codexHook) (Update, bool) {

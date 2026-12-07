@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henomis/cicoria/internal/ipc"
 )
@@ -57,6 +58,7 @@ func TestCodexMapEvent(t *testing.T) {
 		{`{"hook_event_name":"SessionEnd","reason":"other"}`, Update{}, false},
 		{`garbage`, Update{}, false},
 	}
+	t.Setenv("CODEX_HOME", t.TempDir())
 	c := NewCodex(nil)
 	for _, tt := range tests {
 		got, ok := c.MapEvent(ipc.Event{Payload: json.RawMessage(tt.payload)})
@@ -78,6 +80,36 @@ func codexRollout(t *testing.T, conversation string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// The end of a turn carries the last rate limits the rollout tells.
+func TestCodexStopLimits(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	c := NewCodex(nil)
+	stop := ipc.Event{Payload: json.RawMessage(`{"hook_event_name":"Stop","session_id":"conv"}`)}
+	if got, _ := c.MapEvent(stop); got.Limits != nil {
+		t.Errorf("limits without a rollout: %+v", got.Limits)
+	}
+
+	rollout := strings.Join([]string{
+		`{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":10},"plan_type":"free"}}}`,
+		`{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":42.5,"window_minutes":300,"resets_at":1767225600},"secondary":{"used_percent":7,"resets_at":1767830400},"plan_type":"plus"}}}`,
+		`{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":null}}`,
+		`{"type":"response_item","payload":{"type":"message"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(codexRollout(t, "conv"), []byte(rollout), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := c.MapEvent(stop)
+	want := Limits{
+		Session: Limit{Used: 42.5, Resets: time.Unix(1767225600, 0), Window: 5 * time.Hour},
+		Week:    Limit{Used: 7, Resets: time.Unix(1767830400, 0)},
+		Plan:    "Plus",
+		Service: "ChatGPT",
+	}
+	if !ok || !got.TurnEnded || got.Limits == nil || *got.Limits != want {
+		t.Fatalf("MapEvent(Stop) = %+v, %v; want limits %+v", got, ok, want)
+	}
 }
 
 func TestCodexCommand(t *testing.T) {

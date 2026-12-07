@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/henomis/cicoria/internal/ipc"
@@ -33,6 +34,8 @@ import (
 // that report what the agent is doing.
 type Claude struct {
 	argv []string
+	// plan is the Claude.ai plan of the account, read once.
+	plan func() string
 }
 
 // NewClaude returns the Claude Code adapter. argv is the command line to
@@ -41,7 +44,7 @@ func NewClaude(argv []string) *Claude {
 	if len(argv) == 0 {
 		argv = []string{"claude"}
 	}
-	return &Claude{argv: argv}
+	return &Claude{argv: argv, plan: sync.OnceValue(claudePlan)}
 }
 
 // Name implements Adapter.
@@ -163,7 +166,7 @@ type claudeLimit struct {
 	Resets json.RawMessage `json:"resets_at"`
 }
 
-func (l claudeLimit) limit() Limit {
+func (l claudeLimit) limit(window time.Duration) Limit {
 	var at time.Time
 	var secs float64
 	var text string
@@ -173,7 +176,7 @@ func (l claudeLimit) limit() Limit {
 	case json.Unmarshal(l.Resets, &text) == nil:
 		at, _ = time.Parse(time.RFC3339, text)
 	}
-	return Limit{Used: l.Used, Resets: at}
+	return Limit{Used: l.Used, Resets: at, Window: window}
 }
 
 // MapEvent implements Adapter.
@@ -186,7 +189,12 @@ func (c *Claude) MapEvent(ev ipc.Event) (Update, bool) {
 		if h.RateLimits == nil {
 			return Update{}, false
 		}
-		return Update{Limits: &Limits{Session: h.RateLimits.FiveHour.limit(), Week: h.RateLimits.SevenDay.limit()}}, true
+		return Update{Limits: &Limits{
+			Session: h.RateLimits.FiveHour.limit(5 * time.Hour),
+			Week:    h.RateLimits.SevenDay.limit(7 * 24 * time.Hour),
+			Plan:    c.plan(),
+			Service: "Claude",
+		}}, true
 	}
 	u, ok := c.mapHook(h)
 	if ok {
@@ -244,6 +252,40 @@ func notification(kind, message string) (Update, bool) {
 	// The rest is news, such as a login that went well, and asks for
 	// nothing.
 	return Update{}, false
+}
+
+// claudePlan names the Claude.ai plan of the logged-in account, such as
+// "Pro" or "Max 20x", from the profile Claude Code keeps in .claude.json;
+// empty if it is not there.
+func claudePlan() string {
+	path := filepath.Join(claudeConfigDir(), ".claude.json")
+	if os.Getenv("CLAUDE_CONFIG_DIR") == "" {
+		home, _ := os.UserHomeDir()
+		path = filepath.Join(home, ".claude.json")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var s struct {
+		Account struct {
+			Type string `json:"organizationType"`
+			Tier string `json:"organizationRateLimitTier"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return ""
+	}
+	plan, ok := strings.CutPrefix(s.Account.Type, "claude_")
+	if !ok || plan == "" {
+		return ""
+	}
+	plan = strings.ToUpper(plan[:1]) + strings.ReplaceAll(plan[1:], "_", " ")
+	// Max comes as 5x or 20x the usage of Pro, told by the tier only.
+	if _, mult, ok := strings.Cut(s.Account.Tier, "_max_"); ok {
+		plan += " " + mult
+	}
+	return plan
 }
 
 // ClaudeStatusLine reports the status line's payload, read from r, to

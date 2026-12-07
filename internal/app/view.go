@@ -16,7 +16,9 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,8 +49,10 @@ type layout struct {
 	// waiting.
 	sessions, files, changes, log, queue rect
 	// meter is the brain fry meter, under the files; empty when hidden.
-	// usage is the plan's rate limits, under it; empty until an agent tells.
-	meter, usage rect
+	// usage are the plans' rate limits, one box per service under it, as
+	// many as fit; none until an agent tells.
+	meter rect
+	usage []rect
 	// agentBox is the agent pane with its border; agent is the terminal
 	// inside it. Without side panels there is no border and they are equal,
 	// unless the pane is split.
@@ -112,10 +116,15 @@ func (m *Model) layout() layout {
 		sessionsH := max(min(len(m.sessions)+2, l.body.h/2), 3)
 		l.sessions = rect{0, 0, left, sessionsH}
 		l.files = rect{0, sessionsH, left, l.body.h - sessionsH}
-		if m.limits != nil && l.files.h >= usageH+3 {
+		for range m.limits {
+			if l.files.h < usageH+3 {
+				break
+			}
 			l.files.h -= usageH
-			l.usage = rect{0, l.body.h - usageH, left, usageH}
+			l.usage = append(l.usage, rect{0, l.body.h - usageH*(len(l.usage)+1), left, usageH})
 		}
+		// The first box, by service, goes on top.
+		slices.Reverse(l.usage)
 		if m.cfg.Health.Meter && l.files.h >= meterH+3 {
 			l.files.h -= meterH
 			l.meter = rect{0, l.files.y + l.files.h, left, meterH}
@@ -250,8 +259,9 @@ func (m *Model) renderWorkspace(l layout) []string {
 		if l.meter.h > 0 {
 			left = append(left, m.renderMeter(l.meter)...)
 		}
-		if l.usage.h > 0 {
-			left = append(left, m.renderUsage(l.usage, time.Now())...)
+		now := time.Now()
+		for i, service := range slices.Sorted(maps.Keys(m.limits))[:len(l.usage)] {
+			left = append(left, m.renderUsage(l.usage[i], m.limits[service], now)...)
 		}
 		rows = ui.JoinColumns(left, rows)
 	}
@@ -699,8 +709,9 @@ func (m *Model) renderHelp() []string {
 		"    15-minute pause, 4 or more agents at once, many changes of session,",
 		"    changed files you have not opened, many hours active in a day. "+p+" y",
 		"    shows the rules that fire and the numbers behind them: h/l time · z hold.",
-		"    Under it, Usage shows how much of the Claude plan's 5-hour and weekly",
-		"    limits is used, and when each resets, once Claude Code tells.",
+		"    Under it, Usage shows how much of the Claude.ai and ChatGPT (Codex)",
+		"    plans' 5-hour and weekly limits is used, and when each resets, one",
+		"    box per plan, once Claude Code or Codex CLI tells.",
 		"    "+p+" z holds everything for a break of 15 minutes: queues pause, no",
 		"    notification, the web cockpit stops, the agents go out of sight, and",
 		"    what is in your head is written down on the hold screen. Agents mid-turn",

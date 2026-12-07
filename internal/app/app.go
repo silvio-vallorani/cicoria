@@ -185,12 +185,12 @@ type Model struct {
 	health health
 	meter  level
 	hold   *hold
-	// limits is how much of its plan's rate limits the account of the
-	// agents has used, as an agent told last; nil until one does.
-	limits *agent.Limits
-	// limitsBy is the sessions that told limits, by ID: the limits go
-	// when the last of them is closed.
-	limitsBy map[string]bool
+	// limits is how much of its plan's rate limits each service's account
+	// has used, by service, as an agent told last; empty until one does.
+	limits map[string]*agent.Limits
+	// limitsBy is the service each session told limits of, by session ID:
+	// a service's limits go when its last such session is closed.
+	limitsBy map[string]string
 
 	// runs are the commands of the run box still running, lastRun the
 	// one whose output ctrl+a . shows, and runHistory the command lines
@@ -518,16 +518,20 @@ func (m *Model) target() *session.Session {
 	return m.sessions[i]
 }
 
-// dropLimits forgets that a closed session told limits, and the limits
-// when no open session told them.
+// dropLimits forgets the limits a closed session told, and those of its
+// service when no open session told them.
 func (m *Model) dropLimits(id string) {
-	if !m.limitsBy[id] {
+	service, ok := m.limitsBy[id]
+	if !ok {
 		return
 	}
 	delete(m.limitsBy, id)
-	if len(m.limitsBy) == 0 {
-		m.limits = nil
+	for _, other := range m.limitsBy {
+		if other == service {
+			return
+		}
 	}
+	delete(m.limits, service)
 }
 
 // byID returns a session and its position.
@@ -1007,13 +1011,18 @@ func (m *Model) handleHook(ev ipc.Event) tea.Cmd {
 		return nil
 	}
 	if u.Limits != nil {
-		m.limits = u.Limits
-		if m.limitsBy == nil {
-			m.limitsBy = map[string]bool{}
+		if m.limits == nil {
+			m.limits = map[string]*agent.Limits{}
 		}
-		m.limitsBy[s.ID] = true
-		// The status line tells nothing else, and comes often.
-		return nil
+		m.limits[u.Limits.Service] = u.Limits
+		if m.limitsBy == nil {
+			m.limitsBy = map[string]string{}
+		}
+		m.limitsBy[s.ID] = u.Limits.Service
+		// Claude Code's status line tells nothing else, and comes often.
+		if !u.HasStatus {
+			return nil
+		}
 	}
 
 	before, conversation := s.Status, s.Conversation

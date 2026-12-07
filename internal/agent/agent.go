@@ -143,6 +143,11 @@ type Update struct {
 // hours for Claude, and the week.
 type Limits struct {
 	Session, Week Limit
+	// Service is whose plan it is, such as "Claude" or "ChatGPT": agents of
+	// the same service share one account's limits.
+	Service string
+	// Plan names the plan, such as "Pro"; empty if not known.
+	Plan string
 }
 
 // Limit is one rate-limit window: the share of it used, 0 to 100, and when
@@ -150,6 +155,8 @@ type Limits struct {
 type Limit struct {
 	Used   float64
 	Resets time.Time
+	// Window is how long the window lasts; zero if not known.
+	Window time.Duration
 }
 
 // Tool is one use of a tool: its name, and the detail that says what it does
