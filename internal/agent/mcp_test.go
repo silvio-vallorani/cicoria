@@ -57,6 +57,7 @@ func TestMCPServer(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("COPILOT_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("DSH_HOME", t.TempDir())
 	o := LaunchOpts{SessionID: "abc", Dir: "/proj", Self: "/bin/cicoria", Socket: "/run/s.sock", Messages: true}
 
 	t.Run("claude", func(t *testing.T) {
