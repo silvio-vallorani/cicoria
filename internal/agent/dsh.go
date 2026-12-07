@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/henomis/cicoria/internal/ipc"
 )
@@ -32,6 +33,9 @@ type DSH struct {
 	// last is the state last reported by each session. MapEvent runs on the
 	// update loop, so it needs no lock.
 	last map[string]string
+	// conv is the dsh-tui conversation of each session, when known: from
+	// resume or from the hooks bridge.
+	conv map[string]string
 }
 
 // NewDSH returns the dsh-tui adapter. argv is the command line to start it
@@ -41,7 +45,7 @@ func NewDSH(argv []string) *DSH {
 	if len(argv) == 0 {
 		argv = []string{"dsh-tui"}
 	}
-	return &DSH{argv: argv, last: map[string]string{}}
+	return &DSH{argv: argv, last: map[string]string{}, conv: map[string]string{}}
 }
 
 // Name implements Adapter.
@@ -128,6 +132,7 @@ func dshPatch(o LaunchOpts) (string, bool) {
 // Command implements Adapter.
 func (d *DSH) Command(o LaunchOpts) *exec.Cmd {
 	delete(d.last, o.SessionID)
+	delete(d.conv, o.SessionID)
 	argv := append([]string{}, d.argv...)
 	// A launcher option: it has to come before anything dsh-tui reads.
 	if patch, ok := dshPatch(o); ok {
@@ -137,6 +142,7 @@ func (d *DSH) Command(o LaunchOpts) *exec.Cmd {
 	if o.Resume != "" {
 		if found, _ := filepath.Glob(filepath.Join(dshHome(), "sessions", "*", o.Resume)); len(found) > 0 {
 			argv = append(argv, "--resume", o.Resume)
+			d.conv[o.SessionID] = o.Resume
 		}
 	}
 	cmd := baseCommand(o, argv)
@@ -147,7 +153,11 @@ func (d *DSH) Command(o LaunchOpts) *exec.Cmd {
 // MapEvent implements Adapter.
 func (d *DSH) MapEvent(ev ipc.Event) (Update, bool) {
 	if ev.Name == "" {
-		return mapDSHHook(ev)
+		u, ok := mapDSHHook(ev)
+		if ok {
+			d.conv[ev.Session] = u.Conversation
+		}
+		return u, ok
 	}
 	var body string
 	if ev.Name != EventProgramStatus || json.Unmarshal(ev.Payload, &body) != nil {
@@ -172,6 +182,9 @@ func (d *DSH) MapEvent(ev ipc.Event) (Update, bool) {
 		u = Update{Status: NeedsInput, HasStatus: true, Question: string(q)}
 	case "done":
 		u = Update{Status: Idle, HasStatus: true, TurnEnded: true}
+		if t := dshTokens(dshSessionFile(d.conv[ev.Session])); t != nil {
+			u.Limits = &Limits{Service: "DeepSeek", Tokens: t}
+		}
 	case "error":
 		u = Update{Status: Idle, HasStatus: true, Failed: true}
 	case "idle":
@@ -207,4 +220,53 @@ func mapDSHHook(ev ipc.Event) (Update, bool) {
 		}
 	}
 	return u, true
+}
+
+// dshSessionFile is where dsh-tui keeps a conversation; with no id, the
+// conversation written last. Empty if there is none.
+// shortcut: without the id, two dsh-tui sessions at once can show each
+// other's tokens; get the id from OSC 7501 if dsh-tui ever reports it.
+func dshSessionFile(conv string) string {
+	if conv == "" {
+		conv = "*"
+	}
+	found, _ := filepath.Glob(filepath.Join(dshHome(), "sessions", "*", conv, "session.v4.jsonl.zstd"))
+	var newest string
+	var at time.Time
+	for _, f := range found {
+		if fi, err := os.Stat(f); err == nil && fi.ModTime().After(at) {
+			newest, at = f, fi.ModTime()
+		}
+	}
+	return newest
+}
+
+// dshTokensScript sums the usage of the replies in a session file. Node
+// reads zstd and is there wherever dsh-tui is.
+const dshTokensScript = `const d = require("zlib").zstdDecompressSync(require("fs").readFileSync(process.argv[1])).toString();
+const t = {Input: 0, Output: 0, CacheRead: 0};
+for (const l of d.split("\n")) {
+  if (!l.includes('"usage"')) continue;
+  try {
+    const e = JSON.parse(l), u = e.data && e.data.usage;
+    if (e.type !== "assistant/message" || !u) continue;
+    t.Input += u.inputTokens || 0; t.Output += u.outputTokens || 0; t.CacheRead += u.cacheReadTokens || 0;
+  } catch {}
+}
+console.log(JSON.stringify(t));`
+
+// dshTokens returns the tokens spent in a session file, nil if it cannot
+// be read.
+// shortcut: runs node on the update loop and decompresses the whole file at
+// every turn; use a Go zstd reader off the loop if it ever lags.
+func dshTokens(path string) *Tokens {
+	if path == "" {
+		return nil
+	}
+	out, err := exec.Command("node", "-e", dshTokensScript, path).Output()
+	var t Tokens
+	if err != nil || json.Unmarshal(out, &t) != nil || t == (Tokens{}) {
+		return nil
+	}
+	return &t
 }

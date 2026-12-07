@@ -618,6 +618,13 @@ func (m *Model) renderMeter(r rect) []string {
 // renderUsage draws how much of its plan's rate limits the account of the
 // agents used, the five hours and the week, and when each starts again.
 func (m *Model) renderUsage(r rect, l *agent.Limits, now time.Time) []string {
+	if t := l.Tokens; t != nil {
+		rows := []string{
+			fmt.Sprintf(" in %s · out %s", tokenCount(t.Input+t.CacheRead), tokenCount(t.Output)),
+			fmt.Sprintf(" cache hit %.0f%%", 100*float64(t.CacheRead)/float64(max(t.Input+t.CacheRead, 1))),
+		}
+		return ui.Box("Usage · "+l.Service+" session", rows, r.w, r.h, false)
+	}
 	plan := l.Plan
 	if plan == "" {
 		plan = "plan"
@@ -686,4 +693,15 @@ func untilShort(d time.Duration) string {
 		return fmt.Sprintf("%dh%02d", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dd%dh", int(d.Hours())/24, int(d.Hours())%24)
+}
+
+// tokenCount says a number of tokens in a few cells: 950, 12.3k, 4.1M.
+func tokenCount(n int) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 1_000_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1e3)
+	}
+	return fmt.Sprintf("%.1fM", float64(n)/1e6)
 }

@@ -27,6 +27,8 @@ import (
 
 func TestDSHMapEvent(t *testing.T) {
 	ask := base64.StdEncoding.EncodeToString([]byte("Run rm a?"))
+	// No session files: a done turn reports no tokens.
+	t.Setenv("DSH_HOME", t.TempDir())
 	d := NewDSH(nil)
 	steps := []struct {
 		session, body string

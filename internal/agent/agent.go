@@ -148,6 +148,14 @@ type Limits struct {
 	Service string
 	// Plan names the plan, such as "Pro"; empty if not known.
 	Plan string
+	// Tokens, when set, replaces the windows: what the last session that
+	// ended a turn spent, for a service billed by the token.
+	Tokens *Tokens
+}
+
+// Tokens are the tokens a session spent, summed over its turns.
+type Tokens struct {
+	Input, Output, CacheRead int
 }
 
 // Limit is one rate-limit window: the share of it used, 0 to 100, and when
