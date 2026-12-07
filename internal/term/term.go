@@ -47,6 +47,9 @@ type Terminal struct {
 	// mouse the mouse modes the command has asked for. Both are guarded by mu.
 	back  int
 	mouse map[ansi.Mode]bool
+	// statuses are the bodies of the OSC 7501 status reports the command made
+	// since TakeStatuses was last called. Guarded by mu.
+	statuses []string
 
 	updates chan struct{}
 	done    chan struct{}
@@ -100,6 +103,14 @@ func Start(cmd *exec.Cmd, width, height int) (*Terminal, error) {
 	t.emu.RegisterCsiHandler('s', func(p ansi.Params) bool {
 		right, _, _ := p.Param(1, 0)
 		return right > t.emu.Width()
+	})
+	// A command reports its status in OSC 7501: "7501;state=working". The
+	// handler runs with mu held.
+	t.emu.RegisterOscHandler(7501, func(data []byte) bool {
+		if _, body, ok := strings.Cut(string(data), ";"); ok {
+			t.statuses = append(t.statuses, body)
+		}
+		return true
 	})
 
 	go t.readOutput()
@@ -255,6 +266,16 @@ func (t *Terminal) Title() string {
 
 // TakeBell reports whether the command rang the bell since the last call.
 func (t *Terminal) TakeBell() bool { return t.bell.Swap(false) }
+
+// TakeStatuses returns the status reports the command made since the last
+// call, oldest first.
+func (t *Terminal) TakeStatuses() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.statuses
+	t.statuses = nil
+	return s
+}
 
 // Resize changes the size of the screen and tells the command about it.
 func (t *Terminal) Resize(width, height int) {

@@ -840,7 +840,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		s.NoteOutput(m.watching(i), time.Now())
-		return waitOutput(msg.id, msg.term)
+		cmds := []tea.Cmd{waitOutput(msg.id, msg.term)}
+		for _, body := range msg.term.TakeStatuses() {
+			cmds = append(cmds, m.handleHook(agent.StatusEvent(s.ID, body)))
+		}
+		return tea.Batch(cmds...)
 
 	case exitMsg:
 		s, i := m.byID(msg.id)

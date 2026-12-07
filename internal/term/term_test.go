@@ -66,6 +66,26 @@ func TestOutputReachesScreen(t *testing.T) {
 	}
 }
 
+func TestProgramStatus(t *testing.T) {
+	tm, err := Start(exec.Command("printf", `\033]7501;state=working\033\\\033]7501;state=idle:app=x\a hi`), 40, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tm.Close() }()
+
+	waitFor(t, tm, "hi")
+	got := tm.TakeStatuses()
+	if len(got) != 2 || got[0] != "state=working" || got[1] != "state=idle:app=x" {
+		t.Errorf("TakeStatuses = %q", got)
+	}
+	if again := tm.TakeStatuses(); again != nil {
+		t.Errorf("second TakeStatuses = %q", again)
+	}
+	if strings.Contains(tm.String(), "7501") {
+		t.Errorf("report reached the screen: %q", tm.String())
+	}
+}
+
 func TestKeysReachCommand(t *testing.T) {
 	tm, err := Start(exec.Command("cat"), 40, 5)
 	if err != nil {

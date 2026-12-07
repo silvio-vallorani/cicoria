@@ -69,8 +69,8 @@ type Config struct {
 	PortBase        int `toml:"port_base"`
 	PortsPerSession int `toml:"ports_per_session"`
 	// Agents are command lines to offer as agents, by name. An entry named
-	// "claude", "copilot" or "codex" changes how Claude Code, Copilot CLI
-	// or Codex CLI is started.
+	// "claude", "copilot", "codex" or "dsh-tui" changes how Claude Code,
+	// Copilot CLI, Codex CLI or dsh-tui is started.
 	Agents map[string]AgentConfig `toml:"agents"`
 	// WorktreeDir is where the worktrees made for sessions go, each in a
 	// directory named after its repository. "" puts them next to the
@@ -263,19 +263,20 @@ func samePath(a, b string) bool {
 // Shell is the name of the plain shell, which is always offered.
 const Shell = "shell"
 
-// Adapters returns the agents to offer: Claude Code, Copilot CLI and Codex
-// CLI first, then the configured ones by name, then a plain shell.
+// Adapters returns the agents to offer: Claude Code, Copilot CLI, Codex
+// CLI and dsh-tui first, then the configured ones by name, then a plain shell.
 func (c Config) Adapters() []agent.Adapter {
 	// A nil command line is the agent's own.
 	adapters := []agent.Adapter{
 		agent.NewClaude(c.Agents["claude"].Command),
 		agent.NewCopilot(c.Agents["copilot"].Command),
 		agent.NewCodex(c.Agents["codex"].Command),
+		agent.NewDSH(c.Agents["dsh-tui"].Command),
 	}
 
 	names := make([]string, 0, len(c.Agents))
 	for name := range c.Agents {
-		if name != "claude" && name != "copilot" && name != "codex" && name != Shell {
+		if name != "claude" && name != "copilot" && name != "codex" && name != "dsh-tui" && name != Shell {
 			names = append(names, name)
 		}
 	}

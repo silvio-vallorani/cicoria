@@ -102,6 +102,25 @@ while read -r cmd arg; do
 done
 `
 
+// fakeDSH stands in for dsh-tui: it reports its state as OSC 7501, says idle
+// when it starts, and takes any other line as a message to work on.
+const fakeDSH = `
+osc() { printf '\033]7501;state=%s:app=dsh-tui\033\\' "$1"; }
+echo "dsh ready"
+osc idle
+while read -r cmd arg; do
+  case "$cmd" in
+    work) osc working ;;
+    ask)  osc "blocked:kind=approval:msg=$(printf 'Run rm build?' | base64)" ;;
+    stop) osc done ;;
+    fail) osc error ;;
+    edit) echo "hello from dsh" > "$arg" ;;
+    *)    echo "got $cmd"
+          osc working ;;
+  esac
+done
+`
+
 // workspace is a cicoria instance running in a PTY against a scratch project.
 type workspace struct {
 	t   *testing.T
@@ -157,6 +176,7 @@ func newWorkspace(t *testing.T) *workspace {
 	// Any other command line, which is offered a worktree as an agent is.
 	config += "\n[agents.aider]\ncommand = [\"sh\"]\n"
 	config += fmt.Sprintf("\n[agents.codex]\ncommand = [\"sh\", \"-c\", %q, \"fake-codex\"]\n", fakeCodex)
+	config += fmt.Sprintf("\n[agents.dsh-tui]\ncommand = [\"sh\", \"-c\", %q, \"fake-dsh\"]\n", fakeDSH)
 	must(os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o644))
 	must(os.MkdirAll(filepath.Join(home, "run"), 0o700))
 
@@ -1325,6 +1345,58 @@ func TestCodex(t *testing.T) {
 	w.see("got next", "codex-1 · codex · working")
 	w.line("stop")
 	w.see("codex-1 · codex · idle")
+	w.quit()
+}
+
+// TestDSH runs a dsh-tui session: it reports its state in OSC 7501, and is
+// not asked questions.
+func TestDSH(t *testing.T) {
+	w := newWorkspace(t)
+	w.launch(140, 40)
+	w.see("claude-1 · claude · idle")
+
+	w.prefix('c')
+	w.see("agent ›")
+	w.typeText("dsh-tui")
+	w.tm.SendKey(uv.Key{Code: uv.KeyEnter})
+	w.see("dsh-tui in directory: ")
+	w.tm.SendKey(uv.Key{Code: uv.KeyEnter})
+	w.sameTree()
+	w.see("session name: dsh-tui-1")
+	w.tm.SendKey(uv.Key{Code: uv.KeyEnter})
+	w.see("dsh ready", "dsh-tui-1 · dsh-tui · idle")
+
+	w.line("work")
+	w.see("dsh-tui-1 · dsh-tui · working")
+	w.line("ask")
+	w.see("dsh-tui-1 · dsh-tui · needs input")
+	w.line("work")
+	w.see("dsh-tui-1 · dsh-tui · working")
+
+	// The end of a turn sends what waits in the queue.
+	w.queue("next")
+	w.see("Queue (1)")
+	w.line("stop")
+	w.see("got next", "dsh-tui-1 · dsh-tui · working")
+	w.line("edit notes.txt")
+	w.line("stop")
+	w.see("dsh-tui-1 · dsh-tui · idle", "? notes.txt")
+
+	w.line("work")
+	w.see("dsh-tui-1 · dsh-tui · working")
+	w.line("fail")
+	w.see("the turn ended on an error", "dsh-tui-1 · dsh-tui · idle")
+
+	// It does not tell what it said, so it cannot be asked a question.
+	w.prefix('1')
+	w.see("claude-1 · claude · idle")
+	w.prefix('k')
+	w.see("message for ›", "dsh-tui-1")
+	w.tm.SendKey(uv.Key{Code: uv.KeyEnter})
+	w.see("Send a message", "not supported by dsh-tui")
+	w.tm.SendKey(uv.Key{Code: uv.KeyDown})
+	w.tm.SendKey(uv.Key{Code: uv.KeyEnter})
+	w.see("asking is not supported by dsh-tui")
 	w.quit()
 }
 

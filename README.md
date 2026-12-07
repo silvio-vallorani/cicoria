@@ -27,7 +27,7 @@ Website and full documentation: <https://henomis.github.io/cicoria/>
 - **Follows you on your phone**: a web cockpit, turned on when you want it, puts first the sessions that need you and what they ask, shows what each agent said last and its changes, and takes your answers and queued messages, or only queued messages for a session you share to watch.
 - **Remembers** sessions, their directories, notes and queues between runs. Claude Code, Copilot CLI and Codex CLI sessions continue their conversation.
 
-Claude Code, GitHub Copilot CLI and Codex CLI get the full integration: their status comes from hooks, which cicoria gives the agents it launches without touching your settings, and the files they edit are highlighted. For any other agent, status is guessed from terminal activity.
+dsh-tui (DeepSeek Harness) reports its status through OSC 7501, which needs no setup; the files it edits are not highlighted. Claude Code, GitHub Copilot CLI and Codex CLI get the full integration: their status comes from hooks, which cicoria gives the agents it launches without touching your settings, and the files they edit are highlighted. For any other agent, status is guessed from terminal activity.
 
 ## Install
 
@@ -47,7 +47,7 @@ Requirements:
 
 - Go 1.26 or later, only to build it
 - `git`
-- the agents you want to run (`claude` by default, `copilot` for GitHub Copilot CLI, `codex` for Codex CLI)
+- the agents you want to run (`claude` by default, `copilot` for GitHub Copilot CLI, `codex` for Codex CLI, `dsh-tui` for dsh-tui)
 - a Unix-like system; cicoria is developed and tested on Linux. Desktop notifications use `notify-send`, or `osascript` on macOS.
 
 On Windows cicoria runs in [WSL2](https://learn.microsoft.com/windows/wsl/), with the archive for Linux. Install it, `git` and the agents inside the distribution, and keep the project in its file system rather than under `/mnt/c`, where git is slow. Desktop notifications need `notify-send` and a notification service in the distribution, and are skipped without them.
@@ -190,7 +190,7 @@ While an agent works you can line up what to tell it next. `ctrl+a m` asks for a
 
 In the queue panel (`ctrl+a u`): `enter` sends the next message now, `p` pauses and resumes, `e` edits, `x` deletes, `J`/`K` reorder, `m` adds. Pause when a turn ends with a question you want to answer first.
 
-Only Claude Code, Copilot CLI and Codex CLI say when their turn ends. Other agents keep a queue too, but each message is sent when you press `enter` in the panel. Queues are remembered across restarts and come back paused.
+Only Claude Code, Copilot CLI, Codex CLI and dsh-tui say when their turn ends. Other agents keep a queue too, but each message is sent when you press `enter` in the panel. Queues are remembered across restarts and come back paused.
 
 ### Asking another session
 
@@ -360,9 +360,9 @@ warn_agents = 4
 [agents.aider]
 command = ["aider"]
 
-# An entry named "claude", "copilot" or "codex" changes how Claude Code,
-# Copilot CLI or Codex CLI is started. cicoria adds its own options at the end, so a launcher
-# that passes the rest on ends with "--".
+# An entry named "claude", "copilot", "codex" or "dsh-tui" changes how Claude Code,
+# Copilot CLI, Codex CLI or dsh-tui is started. cicoria adds its own options at the end, so a launcher
+# that passes the rest on ends with "--" (not dsh-tui, which reads what follows as the prompt).
 [agents.claude]
 command = ["claude", "--model", "opus"]
 
