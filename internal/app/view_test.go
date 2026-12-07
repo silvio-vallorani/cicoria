@@ -20,8 +20,24 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/henomis/cicoria/internal/agent"
 	"github.com/henomis/cicoria/internal/ui"
 )
+
+// The usage box goes when the last session that told the limits is
+// closed.
+func TestDropLimits(t *testing.T) {
+	m := &Model{limits: &agent.Limits{}, limitsBy: map[string]bool{"a": true, "b": true}}
+	m.dropLimits("a")
+	m.dropLimits("none")
+	if m.limits == nil {
+		t.Fatal("limits gone after one of two sessions closed")
+	}
+	m.dropLimits("b")
+	if m.limits != nil {
+		t.Fatalf("after both closed: %v", m.limits)
+	}
+}
 
 // When the file list stopped at the cap, the panel says so below the last
 // row, without hiding the row under the cursor.

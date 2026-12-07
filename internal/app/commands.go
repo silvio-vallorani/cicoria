@@ -965,6 +965,7 @@ func (m *Model) closeSession(i int) tea.Cmd {
 		m.record(gone, session.Event{K: session.KindSessionClose, V: gone.Name, Src: session.FromTUI})
 		j := slices.Index(m.sessions, gone)
 		m.sessions = slices.Delete(m.sessions, j, j+1)
+		m.dropLimits(gone.ID)
 		if m.active > j || m.active >= len(m.sessions) {
 			m.active = max(m.active-1, 0)
 		}

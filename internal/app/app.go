@@ -188,6 +188,9 @@ type Model struct {
 	// limits is how much of its plan's rate limits the account of the
 	// agents has used, as an agent told last; nil until one does.
 	limits *agent.Limits
+	// limitsBy is the sessions that told limits, by ID: the limits go
+	// when the last of them is closed.
+	limitsBy map[string]bool
 
 	// runs are the commands of the run box still running, lastRun the
 	// one whose output ctrl+a . shows, and runHistory the command lines
@@ -513,6 +516,18 @@ func (m *Model) target() *session.Session {
 		return nil
 	}
 	return m.sessions[i]
+}
+
+// dropLimits forgets that a closed session told limits, and the limits
+// when no open session told them.
+func (m *Model) dropLimits(id string) {
+	if !m.limitsBy[id] {
+		return
+	}
+	delete(m.limitsBy, id)
+	if len(m.limitsBy) == 0 {
+		m.limits = nil
+	}
 }
 
 // byID returns a session and its position.
@@ -992,8 +1007,12 @@ func (m *Model) handleHook(ev ipc.Event) tea.Cmd {
 		return nil
 	}
 	if u.Limits != nil {
-		// The status line tells nothing else, and comes often.
 		m.limits = u.Limits
+		if m.limitsBy == nil {
+			m.limitsBy = map[string]bool{}
+		}
+		m.limitsBy[s.ID] = true
+		// The status line tells nothing else, and comes often.
 		return nil
 	}
 
